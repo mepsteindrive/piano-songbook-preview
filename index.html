@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <title>Piano Songbook</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#0f0f0f">
+  <style>
+    :root {
+      --bg: #0f0f0f;
+      --fg: #f0f0f0;
+      --chord: #6ec1ff;
+      --meta: #888;
+      --bar: #1a1a1a;
+      --font-size: 20px;
+      --safe-bottom: env(safe-area-inset-bottom, 20px);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      -webkit-text-size-adjust: 100%;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      overflow: hidden;
+    }
+    .view { display: none; flex: 1; flex-direction: column; overflow: hidden; }
+    .view.active { display: flex; }
+
+    /* List view */
+    #list-view {
+      padding: calc(env(safe-area-inset-top) + 12px) 16px calc(20px + var(--safe-bottom));
+      overflow-y: auto;
+    }
+    #list-view h2 {
+      margin: 0 0 16px;
+      font-size: 22px;
+    }
+    .song-item {
+      background: #1a1a1a;
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      cursor: pointer;
+    }
+    .song-item:active { background: #252525; }
+    .song-item .info h3 { margin: 0; font-size: 16px; font-weight: 600; }
+    .song-item .info p { margin: 4px 0 0; font-size: 13px; color: var(--meta); }
+    .song-item .actions button {
+      background: transparent;
+      border: none;
+      color: #f66;
+      font-size: 18px;
+      padding: 4px 8px;
+      min-width: auto;
+      min-height: auto;
+    }
+    .import-btn {
+      width: 100%;
+      margin-top: 8px;
+      background: #222;
+      border: 1px dashed #444;
+      border-radius: 10px;
+      padding: 16px;
+      color: var(--fg);
+      font-size: 16px;
+    }
+
+    /* Viewer */
+    #content {
+      flex: 1;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: calc(env(safe-area-inset-top) + 8px) 16px calc(110px + var(--safe-bottom));
+      font-size: var(--font-size);
+      line-height: 1.45;
+    }
+    .song-title {
+      margin: 0 0 2px;
+      font-size: 1.05em;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+    .song-artist {
+      margin: 0 0 0.8em;
+      font-size: 0.75em;
+      color: var(--meta);
+    }
+    .line {
+      margin: 0.6em 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 0 6px;
+    }
+    .segment {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      vertical-align: bottom;
+    }
+    .chord {
+      color: var(--chord);
+      font-weight: 700;
+      font-size: 0.82em;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      line-height: 1.15;
+      white-space: nowrap;
+      min-height: 1.15em;
+      padding-bottom: 1px;
+    }
+    .lyric { white-space: pre; line-height: 1.4; }
+    .comment {
+      color: var(--meta);
+      font-size: 0.85em;
+      font-style: italic;
+      margin: 1em 0 0.4em;
+    }
+    .empty-chord { visibility: hidden; }
+    footer {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: var(--bar);
+      border-top: 1px solid #333;
+      padding: 6px 10px calc(6px + var(--safe-bottom));
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 4px;
+      z-index: 100;
+    }
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .label {
+      font-size: 10px;
+      color: var(--meta);
+      min-width: 32px;
+      text-align: center;
+    }
+    button {
+      background: #222;
+      color: var(--fg);
+      border: 1px solid #444;
+      border-radius: 8px;
+      min-width: 42px;
+      min-height: 42px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button:active { background: #333; }
+    #key-display {
+      font-size: 15px;
+      font-weight: 700;
+      min-width: 48px;
+      text-align: center;
+      color: var(--chord);
+    }
+    .hidden { display: none !important; }
+    #back-btn {
+      min-width: auto;
+      padding: 0 12px;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div id="list-view" class="view">
+    <h2>曲一覧</h2>
+    <div id="song-list"></div>
+    <button class="import-btn" id="import-btn">+ ChordPro を読み込んで追加</button>
+    <input type="file" id="file" accept=".cho,.txt,.chordpro" class="hidden">
+  </div>
+
+  <div id="viewer-view" class="view">
+    <div id="content"></div>
+    <footer>
+      <button id="back-btn">曲一覧</button>
+      <div class="ctrl-group">
+        <button id="font-down" aria-label="フォントを小さく">A−</button>
+        <button id="font-up" aria-label="フォントを大きく">A+</button>
+        <span class="label">FONT</span>
+      </div>
+      <div class="ctrl-group">
+        <button id="key-down" aria-label="半音下げる">−</button>
+        <span id="key-display">C</span>
+        <button id="key-up" aria-label="半音上げる">+</button>
+        <span class="label">KEY</span>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const SAMPLE = `{title: Sample Song}
+{artist: Example}
+{key: C}
+{default_key: C}
+
+[C]This is a [G]sample [Am]line
+[F]for testing [C]only
+`;
+
+    const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+    const FLATS_TO_SHARP = { 'Db':'C#', 'Eb':'D#', 'Gb':'F#', 'Ab':'G#', 'Bb':'A#' };
+    const SHARP_TO_FLAT = { 'C#':'Db', 'D#':'Eb', 'F#':'Gb', 'G#':'Ab', 'A#':'Bb' };
+    const META_KEYS = new Set(['title', 'artist', 'key', 'default_key', 'tempo', 'time', 'capo', 'composer', 'lyricist']);
+
+    let fileKey = 'C';
+    let transpose = 0;
+    let preferFlats = false;
+    let fontSize = 20;
+    let currentSongId = null;
+    let db = null;
+
+    const listView = document.getElementById('list-view');
+    const viewerView = document.getElementById('viewer-view');
+    const content = document.getElementById('content');
+    const keyDisplay = document.getElementById('key-display');
+    const songListEl = document.getElementById('song-list');
+
+    // IndexedDB
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open('PianoSongbook', 1);
+        req.onupgradeneeded = e => {
+          const database = e.target.result;
+          if (!database.objectStoreNames.contains('songs')) {
+            database.createObjectStore('songs', { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function getAllSongs() {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction('songs', 'readonly');
+        const store = tx.objectStore('songs');
+        const req = store.getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveSong(song) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction('songs', 'readwrite');
+        const store = tx.objectStore('songs');
+        const req = store.put(song);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function deleteSong(id) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction('songs', 'readwrite');
+        const store = tx.objectStore('songs');
+        const req = store.delete(id);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    function parseMeta(text) {
+      const meta = {};
+      text.split(/\r?\n/).forEach(line => {
+        const m = line.match(/^\{(\w+):\s*(.*)\}$/);
+        if (m) meta[m[1]] = m[2].trim();
+      });
+      return meta;
+    }
+
+    function normalizeNote(n) {
+      if (!n) return null;
+      return FLATS_TO_SHARP[n] || n;
+    }
+
+    function noteIndex(n) {
+      const norm = normalizeNote(n);
+      return NOTES.indexOf(norm);
+    }
+
+    function displayNote(sharpNote, preferFlat) {
+      if (preferFlat && SHARP_TO_FLAT[sharpNote]) return SHARP_TO_FLAT[sharpNote];
+      return sharpNote;
+    }
+
+    function transposeChord(chord, semitones) {
+      if (!chord || chord === 'N.C.' || !semitones) return chord;
+      const m = chord.match(/^([A-G][#b]?)(.*)$/);
+      if (!m) return chord;
+      let root = normalizeNote(m[1]);
+      const rest = m[2];
+      let idx = NOTES.indexOf(root);
+      if (idx < 0) return chord;
+      idx = (idx + semitones + 12) % 12;
+      const newRoot = NOTES[idx];
+      return displayNote(newRoot, preferFlats) + rest;
+    }
+
+    function computeInitialTranspose(fileKey, defaultKey) {
+      if (!defaultKey) return 0;
+      const from = noteIndex(fileKey);
+      const to = noteIndex(defaultKey);
+      if (from < 0 || to < 0) return 0;
+      let diff = (to - from + 12) % 12;
+      if (diff > 6) diff -= 12;
+      return diff;
+    }
+
+    function render(text, resetTranspose = true) {
+      const meta = parseMeta(text);
+      fileKey = meta.key || 'C';
+      const defaultKey = meta.default_key || meta.key || 'C';
+      preferFlats = /[b♭]/.test(defaultKey) || ['Db','Eb','Gb','Ab','Bb'].includes(defaultKey);
+
+      if (resetTranspose) {
+        transpose = computeInitialTranspose(fileKey, defaultKey);
+      }
+
+      content.innerHTML = '';
+
+      if (meta.title) {
+        const t = document.createElement('div');
+        t.className = 'song-title';
+        t.textContent = meta.title;
+        content.appendChild(t);
+      }
+      if (meta.artist) {
+        const a = document.createElement('div');
+        a.className = 'song-artist';
+        a.textContent = meta.artist;
+        content.appendChild(a);
+      }
+
+      updateKeyDisplay();
+
+      const lines = text.split(/\r?\n/);
+      lines.forEach(line => {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          const br = document.createElement('div');
+          br.style.height = '0.5em';
+          content.appendChild(br);
+          return;
+        }
+
+        if (trimmed.startsWith('{')) {
+          const m = trimmed.match(/^\{(\w+):\s*(.*)\}$/);
+          if (m) {
+            const key = m[1];
+            const val = m[2].trim();
+            if (META_KEYS.has(key)) return;
+            if (key === 'comment' && val) {
+              const div = document.createElement('div');
+              div.className = 'comment';
+              div.textContent = val;
+              content.appendChild(div);
+            }
+          }
+          return;
+        }
+
+        const lineDiv = document.createElement('div');
+        lineDiv.className = 'line';
+
+        const parts = line.split(/(\[.*?\])/g).filter(Boolean);
+        let currentChord = '';
+
+        for (let i = 0; i < parts.length; i++) {
+          const part = parts[i];
+          if (part.startsWith('[') && part.endsWith(']')) {
+            currentChord = part.slice(1, -1);
+          } else {
+            const lyricText = part.replace(/\s+$/, '');
+            if (!lyricText && !currentChord) continue;
+
+            const seg = document.createElement('span');
+            seg.className = 'segment';
+
+            const cSpan = document.createElement('span');
+            cSpan.className = 'chord' + (currentChord ? '' : ' empty-chord');
+            cSpan.textContent = currentChord ? transposeChord(currentChord, transpose) : '\u00a0';
+            seg.appendChild(cSpan);
+
+            const lSpan = document.createElement('span');
+            lSpan.className = 'lyric';
+            lSpan.textContent = lyricText || '\u00a0';
+            seg.appendChild(lSpan);
+
+            lineDiv.appendChild(seg);
+            currentChord = '';
+          }
+        }
+
+        if (currentChord) {
+          const seg = document.createElement('span');
+          seg.className = 'segment';
+          const cSpan = document.createElement('span');
+          cSpan.className = 'chord';
+          cSpan.textContent = transposeChord(currentChord, transpose);
+          seg.appendChild(cSpan);
+          const lSpan = document.createElement('span');
+          lSpan.className = 'lyric';
+          lSpan.textContent = '\u00a0';
+          seg.appendChild(lSpan);
+          lineDiv.appendChild(seg);
+        }
+
+        if (lineDiv.children.length) content.appendChild(lineDiv);
+      });
+    }
+
+    function updateKeyDisplay() {
+      const displayKey = transposeChord(fileKey, transpose);
+      const sign = transpose > 0 ? '+' : '';
+      keyDisplay.textContent = displayKey + (transpose ? ` (${sign}${transpose})` : '');
+    }
+
+    function setFont(size) {
+      fontSize = Math.max(14, Math.min(32, size));
+      document.documentElement.style.setProperty('--font-size', fontSize + 'px');
+    }
+
+    function showList() {
+      listView.classList.add('active');
+      viewerView.classList.remove('active');
+      loadSongList();
+    }
+
+    function showViewer(song) {
+      currentSongId = song.id;
+      listView.classList.remove('active');
+      viewerView.classList.add('active');
+      render(song.content, true);
+    }
+
+    async function loadSongList() {
+      const songs = await getAllSongs();
+      songs.sort((a, b) => (a.title || '').localeCompare(b.title || '', 'ja'));
+      songListEl.innerHTML = '';
+      if (songs.length === 0) {
+        songListEl.innerHTML = '<p style="color:#888;">曲がありません。下のボタンから追加してください。</p>';
+        return;
+      }
+      songs.forEach(song => {
+        const item = document.createElement('div');
+        item.className = 'song-item';
+        item.innerHTML = `
+          <div class="info">
+            <h3>${song.title || '無題'}</h3>
+            <p>${song.artist || ''} ${song.defaultKey ? '· ' + song.defaultKey : ''}</p>
+          </div>
+          <div class="actions">
+            <button data-id="${song.id}" class="del-btn">×</button>
+          </div>
+        `;
+        item.querySelector('.info').onclick = () => showViewer(song);
+        item.querySelector('.del-btn').onclick = async e => {
+          e.stopPropagation();
+          if (confirm(`「${song.title}」を削除しますか？`)) {
+            await deleteSong(song.id);
+            loadSongList();
+          }
+        };
+        songListEl.appendChild(item);
+      });
+    }
+
+    async function seedIfEmpty() {
+      const songs = await getAllSongs();
+      if (songs.length === 0) {
+        const meta = parseMeta(SAMPLE);
+        await saveSong({
+          id: 'sample-hanataba',
+          title: meta.title || 'Sample Song',
+          artist: meta.artist || 'Example',
+          defaultKey: meta.default_key || meta.key || 'C',
+          content: SAMPLE,
+          updatedAt: new Date().toISOString()
+        });
+      }
+    }
+
+    // Event handlers
+    document.getElementById('font-up').onclick = () => setFont(fontSize + 2);
+    document.getElementById('font-down').onclick = () => setFont(fontSize - 2);
+    document.getElementById('key-up').onclick = () => {
+      transpose = transpose + 1;
+      if (transpose > 6) transpose -= 12;
+      if (transpose < -6) transpose += 12;
+      // re-render current without reset
+      const tx = db.transaction('songs', 'readonly');
+      const req = tx.objectStore('songs').get(currentSongId);
+      req.onsuccess = () => {
+        if (req.result) render(req.result.content, false);
+      };
+    };
+    document.getElementById('key-down').onclick = () => {
+      transpose = transpose - 1;
+      if (transpose > 6) transpose -= 12;
+      if (transpose < -6) transpose += 12;
+      const tx = db.transaction('songs', 'readonly');
+      const req = tx.objectStore('songs').get(currentSongId);
+      req.onsuccess = () => {
+        if (req.result) render(req.result.content, false);
+      };
+    };
+    document.getElementById('back-btn').onclick = showList;
+    document.getElementById('import-btn').onclick = () => document.getElementById('file').click();
+    document.getElementById('file').onchange = async e => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const text = await f.text();
+      const meta = parseMeta(text);
+      const id = 'song-' + Date.now();
+      await saveSong({
+        id,
+        title: meta.title || f.name.replace(/\.[^.]+$/, ''),
+        artist: meta.artist || '',
+        defaultKey: meta.default_key || meta.key || '',
+        content: text,
+        updatedAt: new Date().toISOString()
+      });
+      e.target.value = '';
+      loadSongList();
+    };
+
+    // PWA
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(err => console.log("SW registration failed:", err));
+    }
+
+    // Init
+    (async () => {
+      db = await openDB();
+      await seedIfEmpty();
+      showList();
+    })();
+  </script>
+</body>
+</html>
