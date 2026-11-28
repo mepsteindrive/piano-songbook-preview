@@ -186,7 +186,7 @@
     <h2>曲一覧</h2>
     <div id="song-list"></div>
     <button class="import-btn" id="import-btn">+ ChordPro を読み込んで追加</button>
-    <input type="file" id="file" accept=".cho,.txt,.chordpro" class="hidden">
+    <input type="file" id="file" multiple accept=".cho,.txt,.chordpro,text/plain,*/*" class="hidden">
   </div>
 
   <div id="viewer-view" class="view">
@@ -528,19 +528,21 @@
     document.getElementById('back-btn').onclick = showList;
     document.getElementById('import-btn').onclick = () => document.getElementById('file').click();
     document.getElementById('file').onchange = async e => {
-      const f = e.target.files[0];
-      if (!f) return;
-      const text = await f.text();
-      const meta = parseMeta(text);
-      const id = 'song-' + Date.now();
-      await saveSong({
-        id,
-        title: meta.title || f.name.replace(/\.[^.]+$/, ''),
-        artist: meta.artist || '',
-        defaultKey: meta.default_key || meta.key || '',
-        content: text,
-        updatedAt: new Date().toISOString()
-      });
+      const files = Array.from(e.target.files || []);
+      if (files.length === 0) return;
+      for (const f of files) {
+        const text = await f.text();
+        const meta = parseMeta(text);
+        const id = 'song-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+        await saveSong({
+          id,
+          title: meta.title || f.name.replace(/\.[^.]+$/, ''),
+          artist: meta.artist || '',
+          defaultKey: meta.default_key || meta.key || '',
+          content: text,
+          updatedAt: new Date().toISOString()
+        });
+      }
       e.target.value = '';
       loadSongList();
     };
