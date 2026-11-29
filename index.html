@@ -304,17 +304,31 @@
       return sharpNote;
     }
 
+    function transposeNote(note, semitones) {
+      if (!note) return note;
+      let root = normalizeNote(note);
+      let idx = NOTES.indexOf(root);
+      if (idx < 0) return note;
+      idx = (idx + semitones + 12) % 12;
+      return displayNote(NOTES[idx], preferFlats);
+    }
+
     function transposeChord(chord, semitones) {
       if (!chord || chord === 'N.C.' || !semitones) return chord;
+      // Handle slash chords: root/bass
+      const slash = chord.indexOf('/');
+      if (slash !== -1) {
+        const rootPart = chord.slice(0, slash);
+        const bassPart = chord.slice(slash + 1);
+        const newRoot = transposeChord(rootPart, semitones);
+        const newBass = transposeNote(bassPart, semitones);
+        return newRoot + '/' + newBass;
+      }
+      // Regular chord
       const m = chord.match(/^([A-G][#b]?)(.*)$/);
       if (!m) return chord;
-      let root = normalizeNote(m[1]);
-      const rest = m[2];
-      let idx = NOTES.indexOf(root);
-      if (idx < 0) return chord;
-      idx = (idx + semitones + 12) % 12;
-      const newRoot = NOTES[idx];
-      return displayNote(newRoot, preferFlats) + rest;
+      const newRoot = transposeNote(m[1], semitones);
+      return newRoot + m[2];
     }
 
     function computeInitialTranspose(fileKey, defaultKey) {
