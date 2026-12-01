@@ -561,6 +561,32 @@
       loadSongList();
     };
 
+    if (navigator.wakeLock) {
+      let screenWakeLock;
+      let requestPending = false;
+
+      async function keepScreenAwake() {
+        if (document.visibilityState !== 'visible' ||
+            requestPending || screenWakeLock?.released === false) return;
+
+        requestPending = true;
+        try {
+          screenWakeLock = await navigator.wakeLock.request('screen');
+        } catch (error) {
+          console.warn('Screen wake lock request failed:', error);
+        } finally {
+          requestPending = false;
+        }
+      }
+
+      // The browser releases the lock when the page becomes hidden.
+      document.addEventListener('visibilitychange', keepScreenAwake);
+      window.addEventListener('pageshow', event => {
+        if (event.persisted) keepScreenAwake();
+      });
+      keepScreenAwake();
+    }
+
     // PWA
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("./sw.js").catch(err => console.log("SW registration failed:", err));

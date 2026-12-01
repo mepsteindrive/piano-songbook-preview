@@ -1,4 +1,4 @@
-const CACHE_NAME = 'piano-songbook-v2';
+const CACHE_NAME = 'piano-songbook-v3';
 const ASSETS = [
   './',
   './index.html',
