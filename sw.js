@@ -1,16 +1,21 @@
-const CACHE_NAME = 'piano-songbook-v3';
+const CACHE_NAME = 'piano-songbook-v4';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './icon.svg'
+  './icon.svg',
+  './pdf-viewer.mjs'
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS))
-  );
-  self.skipWaiting();
+  event.waitUntil((async () => {
+    const response = await fetch('./vendor/pdfjs/assets.json', { cache: 'reload' });
+    if (!response.ok) throw new Error('PDF.js asset list could not be loaded.');
+    const pdfAssets = await response.json();
+    const cache = await caches.open(CACHE_NAME);
+    await cache.addAll([...ASSETS, ...pdfAssets]);
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {

@@ -56,6 +56,7 @@
     }
     .song-item:active { background: #252525; }
     .song-item .info h3 { margin: 0; font-size: 16px; font-weight: 600; }
+    .song-item .info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
     .song-item .info p { margin: 4px 0 0; font-size: 13px; color: var(--meta); }
     .song-item .actions button {
       background: transparent;
@@ -82,7 +83,7 @@
       flex: 1;
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
-      padding: calc(env(safe-area-inset-top) + 8px) 16px calc(110px + var(--safe-bottom));
+      padding: 8px 16px calc(110px + var(--safe-bottom));
       font-size: var(--font-size);
       line-height: 1.45;
     }
@@ -128,6 +129,30 @@
       margin: 1em 0 0.4em;
     }
     .empty-chord { visibility: hidden; }
+    #score-controls {
+      display: flex;
+      gap: 8px;
+      padding: calc(env(safe-area-inset-top) + 8px) 10px 6px;
+    }
+    #score-controls button { padding: 0 12px; font-size: 14px; }
+    #score-controls [aria-pressed="true"] { color: var(--chord); border-color: var(--chord); }
+    #pdf-content {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding-bottom: calc(60px + var(--safe-bottom));
+      overscroll-behavior: contain;
+    }
+    #pdf-status { margin: 12px; }
+    #pdf-pages { width: max-content; min-width: 100%; }
+    .pdf-page {
+      width: var(--pdf-page-width);
+      background: #fff;
+      color: #222;
+      margin: 0 auto 6px;
+      overflow: hidden;
+    }
+    .pdf-page canvas { display: block; width: 100%; height: 100%; }
     footer {
       position: fixed;
       bottom: 0;
@@ -186,23 +211,41 @@
     <h2>曲一覧</h2>
     <div id="song-list"></div>
     <button class="import-btn" id="import-btn">+ ChordPro を読み込んで追加</button>
-    <input type="file" id="file" multiple accept=".cho,.txt,.chordpro,text/plain,*/*" class="hidden">
+    <button class="import-btn" id="import-pdf-btn">+ 楽譜 PDF を読み込んで追加</button>
+    <p id="import-status" role="status" hidden></p>
   </div>
+  <input type="file" id="file" multiple accept=".cho,.txt,.chordpro,text/plain,*/*" class="hidden">
+  <input type="file" id="pdf-file" accept=".pdf,application/pdf" class="hidden">
 
   <div id="viewer-view" class="view">
+    <div id="score-controls">
+      <button id="show-chord" aria-pressed="true">歌詞・コード</button>
+      <button id="show-pdf" aria-pressed="false">五線譜 PDF</button>
+      <button id="attach-pdf">PDF を追加</button>
+      <button id="attach-chord">ChordPro を追加</button>
+    </div>
     <div id="content"></div>
+    <div id="pdf-content" role="region" aria-label="五線譜" class="hidden">
+      <p id="pdf-status" role="status" hidden></p>
+      <div id="pdf-pages"></div>
+    </div>
     <footer>
       <button id="back-btn">曲一覧</button>
-      <div class="ctrl-group">
+      <div id="font-controls" class="ctrl-group">
         <button id="font-down" aria-label="フォントを小さく">A−</button>
         <button id="font-up" aria-label="フォントを大きく">A+</button>
         <span class="label">FONT</span>
       </div>
-      <div class="ctrl-group">
+      <div id="key-controls" class="ctrl-group">
         <button id="key-down" aria-label="半音下げる">−</button>
         <span id="key-display">C</span>
         <button id="key-up" aria-label="半音上げる">+</button>
         <span class="label">KEY</span>
+      </div>
+      <div id="pdf-zoom" class="ctrl-group hidden" aria-label="PDF の拡大率">
+        <button id="pdf-smaller" aria-label="PDF を縮小">−</button>
+        <button id="pdf-fit">幅に合わせる</button>
+        <button id="pdf-larger" aria-label="PDF を拡大">＋</button>
       </div>
     </footer>
   </div>
@@ -226,7 +269,14 @@
     let transpose = 0;
     let preferFlats = false;
     let fontSize = 20;
-    let currentSongId = null;
+    let currentSong;
+    let currentFormat;
+    let viewRequest = 0;
+    let pdfSession;
+    let pdfZoom = 1;
+    let chordTargetId;
+    let pdfTargetId;
+    let importing = false;
     let db = null;
 
     const listView = document.getElementById('list-view');
@@ -234,19 +284,38 @@
     const content = document.getElementById('content');
     const keyDisplay = document.getElementById('key-display');
     const songListEl = document.getElementById('song-list');
+    const pdfContent = document.getElementById('pdf-content');
+    const pdfPages = document.getElementById('pdf-pages');
+    const pdfStatus = document.getElementById('pdf-status');
+    const importStatus = document.getElementById('import-status');
+    const showChordButton = document.getElementById('show-chord');
+    const showPdfButton = document.getElementById('show-pdf');
+    const attachChordButton = document.getElementById('attach-chord');
+    const attachPdfButton = document.getElementById('attach-pdf');
+    const chordInput = document.getElementById('file');
+    const pdfInput = document.getElementById('pdf-file');
 
     // IndexedDB
     function openDB() {
       return new Promise((resolve, reject) => {
-        const req = indexedDB.open('PianoSongbook', 1);
+        const req = indexedDB.open('PianoSongbook', 2);
         req.onupgradeneeded = e => {
           const database = e.target.result;
           if (!database.objectStoreNames.contains('songs')) {
             database.createObjectStore('songs', { keyPath: 'id' });
           }
+          if (!database.objectStoreNames.contains('pdfs')) {
+            database.createObjectStore('pdfs');
+          }
+          database.onversionchange = () => database.close();
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
+        req.onblocked = () => {
+          listView.classList.add('active');
+          importStatus.textContent = '他のタブの Piano Songbook を閉じると、保存領域を更新できます。';
+          importStatus.hidden = false;
+        };
       });
     }
 
@@ -263,20 +332,58 @@
     async function saveSong(song) {
       return new Promise((resolve, reject) => {
         const tx = db.transaction('songs', 'readwrite');
-        const store = tx.objectStore('songs');
-        const req = store.put(song);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+        tx.objectStore('songs').put(song);
       });
     }
 
     async function deleteSong(id) {
       return new Promise((resolve, reject) => {
-        const tx = db.transaction('songs', 'readwrite');
-        const store = tx.objectStore('songs');
-        const req = store.delete(id);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
+        const tx = db.transaction(['songs', 'pdfs'], 'readwrite');
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+        tx.objectStore('songs').delete(id);
+        tx.objectStore('pdfs').delete(id);
+      });
+    }
+
+    function readPdf(id) {
+      return new Promise((resolve, reject) => {
+        const request = db.transaction('pdfs').objectStore('pdfs').get(id);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    }
+
+    function saveScore(metadata, targetId, pdf) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(pdf ? ['songs', 'pdfs'] : ['songs'], 'readwrite');
+        const songs = tx.objectStore('songs');
+        let saved;
+        let attachmentError;
+        tx.oncomplete = () => resolve(saved);
+        tx.onabort = () => reject(attachmentError || tx.error);
+
+        function put(previous) {
+          saved = { ...previous, ...metadata, updatedAt: new Date().toISOString() };
+          songs.put(saved);
+          if (pdf) tx.objectStore('pdfs').put(pdf, saved.id);
+        }
+        if (targetId) {
+          const request = songs.get(targetId);
+          request.onsuccess = () => {
+            const previous = request.result;
+            if (!previous || (pdf ? previous.pdfName : typeof previous.content === 'string')) {
+              attachmentError = new Error('The target song was removed or already has this score.');
+              tx.abort();
+              return;
+            }
+            put(previous);
+          };
+        } else {
+          put({ id: 'song-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) });
+        }
       });
     }
 
@@ -456,20 +563,92 @@
     }
 
     function showList() {
+      viewRequest++;
+      pdfSession?.close();
+      pdfSession = undefined;
+      currentSong = undefined;
       listView.classList.add('active');
       viewerView.classList.remove('active');
       loadSongList();
     }
 
     function showViewer(song) {
-      currentSongId = song.id;
+      currentSong = song;
       listView.classList.remove('active');
       viewerView.classList.add('active');
-      render(song.content, true);
+      content.scrollTop = 0;
+      if (typeof song.content === 'string') render(song.content, true);
+      else content.replaceChildren();
+      showFormat(typeof song.content === 'string' ? 'chord' : 'pdf');
+    }
+
+    function setPdfStatus(message) {
+      pdfStatus.textContent = message;
+      pdfStatus.hidden = !message;
+    }
+
+    function setPdfZoom(value) {
+      pdfZoom = Math.min(3, Math.max(1, value));
+      document.getElementById('pdf-smaller').disabled = pdfZoom === 1;
+      document.getElementById('pdf-larger').disabled = pdfZoom === 3;
+      pdfSession?.setZoom(pdfZoom);
+    }
+
+    async function showFormat(format) {
+      const request = ++viewRequest;
+      const song = currentSong;
+      currentFormat = format;
+      pdfSession?.close();
+      pdfSession = undefined;
+      const isPdf = format === 'pdf';
+      const hasChord = typeof song.content === 'string';
+      const hasPdf = Boolean(song.pdfName);
+      showChordButton.classList.toggle('hidden', !hasChord || !hasPdf);
+      showPdfButton.classList.toggle('hidden', !hasChord || !hasPdf);
+      showChordButton.setAttribute('aria-pressed', String(!isPdf));
+      showPdfButton.setAttribute('aria-pressed', String(isPdf));
+      attachPdfButton.classList.toggle('hidden', hasPdf);
+      attachChordButton.classList.toggle('hidden', hasChord);
+      content.classList.toggle('hidden', isPdf);
+      pdfContent.classList.toggle('hidden', !isPdf);
+      document.getElementById('font-controls').classList.toggle('hidden', isPdf);
+      document.getElementById('key-controls').classList.toggle('hidden', isPdf);
+      document.getElementById('pdf-zoom').classList.toggle('hidden', !isPdf);
+      if (!isPdf) return;
+
+      pdfContent.scrollTop = 0;
+      pdfContent.scrollLeft = 0;
+      setPdfZoom(1);
+      setPdfStatus('楽譜 PDF を読み込み中…');
+      const showPdfError = error => {
+        if (request !== viewRequest) return;
+        console.warn('PDF could not be opened:', error);
+        setPdfStatus('楽譜 PDF を開けませんでした。');
+      };
+      try {
+        const [bytes, viewer] = await Promise.all([readPdf(song.id), import('./pdf-viewer.mjs')]);
+        if (request !== viewRequest) return;
+        if (!bytes) throw new Error('The stored PDF is missing.');
+        pdfSession = viewer.displayPdf(pdfContent, pdfPages, bytes, {
+          onReady: () => setPdfStatus(''),
+          onError: showPdfError,
+        });
+        pdfSession.setZoom(pdfZoom);
+      } catch (error) {
+        showPdfError(error);
+      }
     }
 
     async function loadSongList() {
-      const songs = await getAllSongs();
+      let songs;
+      try {
+        songs = await getAllSongs();
+      } catch (error) {
+        console.warn('Song list could not be loaded:', error);
+        importStatus.textContent = '曲一覧を読み込めませんでした。';
+        importStatus.hidden = false;
+        return;
+      }
       songs.sort((a, b) => (a.title || '').localeCompare(b.title || '', 'ja'));
       songListEl.innerHTML = '';
       if (songs.length === 0) {
@@ -481,19 +660,27 @@
         item.className = 'song-item';
         item.innerHTML = `
           <div class="info">
-            <h3>${song.title || '無題'}</h3>
-            <p>${song.artist || ''} ${song.defaultKey ? '· ' + song.defaultKey : ''}</p>
+            <h3></h3>
+            <p></p>
           </div>
           <div class="actions">
-            <button data-id="${song.id}" class="del-btn">×</button>
+            <button class="del-btn" aria-label="曲を削除">×</button>
           </div>
         `;
+        item.querySelector('h3').textContent = song.title || '無題';
+        item.querySelector('p').textContent = [song.artist, song.defaultKey, song.pdfName && 'PDF']
+          .filter(Boolean).join(' · ');
         item.querySelector('.info').onclick = () => showViewer(song);
         item.querySelector('.del-btn').onclick = async e => {
           e.stopPropagation();
           if (confirm(`「${song.title}」を削除しますか？`)) {
-            await deleteSong(song.id);
-            loadSongList();
+            try {
+              await deleteSong(song.id);
+              loadSongList();
+            } catch (error) {
+              console.warn('Song could not be deleted:', error);
+              alert('曲を削除できませんでした。');
+            }
           }
         };
         songListEl.appendChild(item);
@@ -518,48 +705,98 @@
     // Event handlers
     document.getElementById('font-up').onclick = () => setFont(fontSize + 2);
     document.getElementById('font-down').onclick = () => setFont(fontSize - 2);
-    document.getElementById('key-up').onclick = () => {
-      transpose = transpose + 1;
+    function changeTranspose(delta) {
+      if (currentFormat !== 'chord' || !currentSong) return;
+      transpose += delta;
       if (transpose > 6) transpose -= 12;
       if (transpose < -6) transpose += 12;
-      // re-render current without reset
-      const tx = db.transaction('songs', 'readonly');
-      const req = tx.objectStore('songs').get(currentSongId);
-      req.onsuccess = () => {
-        if (req.result) render(req.result.content, false);
-      };
-    };
-    document.getElementById('key-down').onclick = () => {
-      transpose = transpose - 1;
-      if (transpose > 6) transpose -= 12;
-      if (transpose < -6) transpose += 12;
-      const tx = db.transaction('songs', 'readonly');
-      const req = tx.objectStore('songs').get(currentSongId);
-      req.onsuccess = () => {
-        if (req.result) render(req.result.content, false);
-      };
-    };
+      render(currentSong.content, false);
+    }
+    document.getElementById('key-up').onclick = () => changeTranspose(1);
+    document.getElementById('key-down').onclick = () => changeTranspose(-1);
     document.getElementById('back-btn').onclick = showList;
-    document.getElementById('import-btn').onclick = () => document.getElementById('file').click();
-    document.getElementById('file').onchange = async e => {
-      const files = Array.from(e.target.files || []);
-      if (files.length === 0) return;
-      for (const f of files) {
-        const text = await f.text();
-        const meta = parseMeta(text);
-        const id = 'song-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
-        await saveSong({
-          id,
-          title: meta.title || f.name.replace(/\.[^.]+$/, ''),
-          artist: meta.artist || '',
-          defaultKey: meta.default_key || meta.key || '',
-          content: text,
-          updatedAt: new Date().toISOString()
-        });
+    showChordButton.onclick = () => { if (currentFormat !== 'chord') showFormat('chord'); };
+    showPdfButton.onclick = () => { if (currentFormat !== 'pdf') showFormat('pdf'); };
+    document.getElementById('pdf-fit').onclick = () => setPdfZoom(1);
+    document.getElementById('pdf-smaller').onclick = () => setPdfZoom(pdfZoom - 0.5);
+    document.getElementById('pdf-larger').onclick = () => setPdfZoom(pdfZoom + 0.5);
+
+    function chooseChord(targetId) {
+      if (!db || importing) return;
+      chordTargetId = targetId;
+      chordInput.multiple = !targetId;
+      chordInput.click();
+    }
+
+    function choosePdf(targetId) {
+      if (!db || importing) return;
+      pdfTargetId = targetId;
+      pdfInput.click();
+    }
+
+    document.getElementById('import-btn').onclick = () => chooseChord();
+    document.getElementById('import-pdf-btn').onclick = () => choosePdf();
+    attachChordButton.onclick = () => chooseChord(currentSong.id);
+    attachPdfButton.onclick = () => choosePdf(currentSong.id);
+
+    async function importScores(input, targetId, format) {
+      const files = Array.from(input.files);
+      input.value = '';
+      if (!files.length || importing) return;
+      importing = true;
+      importStatus.textContent = '取り込み中…';
+      importStatus.hidden = Boolean(targetId);
+      const failures = [];
+      for (const file of files) {
+        try {
+          let saved;
+          if (format === 'pdf') {
+            const viewer = await import('./pdf-viewer.mjs');
+            const pdf = await file.arrayBuffer();
+            await viewer.validatePdf(pdf);
+            saved = await saveScore({
+              pdfName: file.name,
+              ...(targetId ? {} : { title: file.name.replace(/\.pdf$/i, '') }),
+            }, targetId, pdf);
+          } else {
+            const text = await file.text();
+            if (!text.trim() || text.includes('\0') || text.startsWith('%PDF-')) {
+              throw new Error('The file is not a ChordPro text file.');
+            }
+            const meta = parseMeta(text);
+            saved = await saveScore({
+              title: meta.title || file.name.replace(/(?:\.cho)?\.[^.]+$/i, ''),
+              artist: meta.artist || '',
+              defaultKey: meta.default_key || meta.key || '',
+              content: text,
+            }, targetId);
+          }
+          if (targetId && currentSong?.id === saved.id) {
+            currentSong = saved;
+            if (format === 'chord') render(saved.content, true);
+            showFormat(format);
+          }
+        } catch (error) {
+          console.warn('Score import failed:', file.name, error);
+          failures.push(error?.name === 'PasswordException'
+            ? file.name + '（パスワード保護）' : file.name);
+        }
       }
-      e.target.value = '';
-      loadSongList();
-    };
+      importing = false;
+      importStatus.hidden = true;
+      if (listView.classList.contains('active')) loadSongList();
+      if (failures.length) {
+        const message = '取り込めなかったファイル: ' + failures.join('、');
+        if (targetId) alert(message);
+        else {
+          importStatus.textContent = message;
+          importStatus.hidden = false;
+        }
+      }
+    }
+
+    chordInput.onchange = () => importScores(chordInput, chordTargetId, 'chord');
+    pdfInput.onchange = () => importScores(pdfInput, pdfTargetId, 'pdf');
 
     if (navigator.wakeLock) {
       let screenWakeLock;
@@ -594,9 +831,17 @@
 
     // Init
     (async () => {
-      db = await openDB();
-      await seedIfEmpty();
-      showList();
+      try {
+        db = await openDB();
+        await seedIfEmpty();
+        importStatus.hidden = true;
+        showList();
+      } catch (error) {
+        console.warn('Song library could not be initialized:', error);
+        listView.classList.add('active');
+        importStatus.textContent = '曲の保存領域を開けませんでした。';
+        importStatus.hidden = false;
+      }
     })();
   </script>
 </body>
